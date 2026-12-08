@@ -59,11 +59,16 @@ export const CyberCockpitView: React.FC<CyberCockpitViewProps> = ({
     // 1. 输入输出比例与生成比
     const inOutRatio = useMemo(() => {
         if (!summary || summary.total_tokens === 0) return { inPct: 50, outPct: 50, inOutMultiplier: '1.0' };
-        const total = summary.total_input_tokens + summary.total_output_tokens;
+        const totalInput = summary.total_input_tokens || 0;
+        const totalCached = summary.total_cached_tokens || 0;
+        const effectiveInput = (totalCached > 0 && totalInput < totalCached)
+            ? totalInput + totalCached
+            : totalInput;
+        const total = effectiveInput + summary.total_output_tokens;
         if (total === 0) return { inPct: 50, outPct: 50, inOutMultiplier: '1.0' };
-        const inPct = Math.round((summary.total_input_tokens / total) * 100);
+        const inPct = Math.round((effectiveInput / total) * 100);
         const mult = summary.total_output_tokens > 0
-            ? (summary.total_input_tokens / summary.total_output_tokens).toFixed(1)
+            ? (effectiveInput / summary.total_output_tokens).toFixed(1)
             : '0.0';
         return { inPct, outPct: 100 - inPct, inOutMultiplier: mult };
     }, [summary]);
@@ -213,7 +218,10 @@ export const CyberCockpitView: React.FC<CyberCockpitViewProps> = ({
 
         const effectivePeak = peak > 0 ? peak : 1;
         buckets.forEach(b => {
-            b.pct = peak > 0 ? Math.max(10, Math.round((b.data.total_tokens / effectivePeak) * 100)) : 10;
+            const hasValue = b.data.total_tokens > 0;
+            b.pct = hasValue
+                ? Math.max(8, Math.round((b.data.total_tokens / effectivePeak) * 100))
+                : 0;
         });
 
         return {

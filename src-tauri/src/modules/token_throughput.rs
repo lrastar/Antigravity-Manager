@@ -72,6 +72,16 @@ pub fn summarize_models(
     end: i64,
     source: Option<&str>,
 ) -> Result<std::collections::HashMap<String, TokenThroughputSummary>, String> {
+    summarize_models_by_view(conn, start, end, source, None)
+}
+
+pub fn summarize_models_by_view(
+    conn: &Connection,
+    start: i64,
+    end: i64,
+    source: Option<&str>,
+    view_mode: Option<&str>,
+) -> Result<std::collections::HashMap<String, TokenThroughputSummary>, String> {
     let tables: &[&str] = match source {
         None | Some("proxy") => &["token_usage"],
         Some("antigravity") => &["native_token_usage"],
@@ -80,9 +90,14 @@ pub fn summarize_models(
     };
     let mut totals = std::collections::HashMap::<String, (u64, f64, u64)>::new();
     for table in tables {
+        let model = if *table == "token_usage" && view_mode == Some("requested") {
+            "COALESCE(NULLIF(requested_model, ''), model)"
+        } else {
+            "model"
+        };
         let mut stmt = conn.prepare(&format!(
-            "SELECT model, SUM(output_tokens), SUM(duration_ms), COUNT(*) FROM {table}
-             WHERE timestamp >= ?1 AND timestamp < ?2 AND duration_ms > 0 AND output_tokens > 0 GROUP BY model"
+            "SELECT {model} as agg_model, SUM(output_tokens), SUM(duration_ms), COUNT(*) FROM {table}
+             WHERE timestamp >= ?1 AND timestamp < ?2 AND duration_ms > 0 AND output_tokens > 0 GROUP BY agg_model"
         )).map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([start, end], |row| {
@@ -146,7 +161,13 @@ mod tests {
 
     #[test]
     fn missing_zero_or_invalid_timing_never_fabricates_speed() {
-        for duration in [None, Some(0.0), Some(-1.0), Some(f64::NAN), Some(f64::INFINITY)] {
+        for duration in [
+            None,
+            Some(0.0),
+            Some(-1.0),
+            Some(f64::NAN),
+            Some(f64::INFINITY),
+        ] {
             assert_eq!(tokens_per_second(100, duration), None);
         }
         assert_eq!(tokens_per_second(0, Some(1000.0)), None);
